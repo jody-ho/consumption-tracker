@@ -9,6 +9,8 @@
   --yellow: #F6D27A;
   --blue: #A8D3E6;
   --green: #B9DAA5;
+  --tiffany: #8FD9CE; /* 姐姐 */
+  --lilac: #CDBDEB; /* 妹妹 */
   --edge: 3px solid var(--ink);
   --round: 22px;
   /* Number columns, in rem so that rows with bigger or smaller type still line up. */
@@ -87,9 +89,9 @@ button { cursor: pointer; }
 .person h3 + .row { border-top: 0; }
 [data-m="0"] { --tint: var(--blue); }
 [data-m="1"] { --tint: var(--coral); }
-[data-m="2"] { --tint: var(--yellow); }
+[data-m="2"] { --tint: var(--tiffany); }
 [data-m="3"] { --tint: var(--green); }
-[data-m="4"] { --tint: var(--blue); }
+[data-m="4"] { --tint: var(--lilac); }
 .tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
 .tags b { min-width: 38px; padding: 0 8px; border: 2px solid var(--ink); border-radius: 999px; background: var(--yellow); font-size: 16px; text-align: center; }
 .tags .other { background: var(--card); }
