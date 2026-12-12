@@ -22,6 +22,8 @@
     妹妹: ['MPay', '中銀', '工銀', '國際', '支付寶', 'UEPay']
   };
   const CACHE = 'coupons-v5';
+  const PLAN = 'coupons-plan'; // the price being planned, kept while the family leaves to pay in another app
+  const PLAN_HOURS = 2;
 
   const $ = id => document.getElementById(id);
   const esc = value => String(value).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
@@ -107,6 +109,26 @@
     state.coupons = (state.week && state.weeks[state.week.key]) || {};
   }
 
+  // Phones often reload the page after a trip to the payment app, so the price typed in is kept on this phone
+  // for a while, for this week only, and dropped once it is cleared or recorded as paid.
+  function savePlan() {
+    try {
+      if (state.price && state.week) localStorage.setItem(PLAN, JSON.stringify({ price: state.price, merchantOk: state.merchantOk, week: state.week.key, at: Date.now() }));
+      else localStorage.removeItem(PLAN);
+    } catch { /* storage full or blocked */ }
+  }
+
+  function loadPlan() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(PLAN) || 'null');
+      if (!saved || saved.week !== state.week?.key || !(Date.now() - saved.at < PLAN_HOURS * 3600000) || !(saved.price > 0)) { savePlan(); return; }
+      state.price = saved.price;
+      state.merchantOk = saved.merchantOk === true;
+      $('price').value = String(saved.price);
+      $('merchantOk').checked = state.merchantOk;
+    } catch { /* ignore a broken entry */ }
+  }
+
   function loadCache() {
     try {
       const cached = JSON.parse(localStorage.getItem(CACHE) || '{}');
@@ -135,7 +157,7 @@
     if (next?.key === state.week?.key && next?.daysLeft === state.week?.daysLeft) return;
     const changed = next?.key !== state.week?.key;
     state.week = next;
-    if (changed) { state.coupons = (next && state.weeks[next.key]) || {}; state.price = null; $('price').value = ''; }
+    if (changed) { state.coupons = (next && state.weeks[next.key]) || {}; state.price = null; $('price').value = ''; savePlan(); }
     render();
   }
 
@@ -469,9 +491,10 @@
   $('price').addEventListener('input', () => {
     const value = Number($('price').value.replace(/[^\d.]/g, ''));
     state.price = value > 0 ? Math.round(value * 100) / 100 : null;
+    savePlan();
     renderUse();
   });
-  $('merchantOk').addEventListener('change', () => { state.merchantOk = $('merchantOk').checked; renderUse(); });
+  $('merchantOk').addEventListener('change', () => { state.merchantOk = $('merchantOk').checked; savePlan(); renderUse(); });
   $('who').addEventListener('change', event => {
     const member = event.target.dataset.member;
     if (event.target.checked) state.skip.delete(member); else state.skip.add(member);
@@ -481,6 +504,7 @@
   $('clearPrice').addEventListener('click', () => {
     $('price').value = '';
     state.price = null;
+    savePlan();
     renderUse();
     $('price').focus();
   });
@@ -488,6 +512,7 @@
     const result = currentPlan();
     $('price').value = '';
     state.price = null;
+    savePlan();
     markUsed(result.payments);
   });
   $('useList').addEventListener('click', event => {
@@ -544,6 +569,7 @@
   // Opening the site always starts on 用券, whatever page was showing last time; this also clears a sheet left open by a reload.
   if (history.state?.sheet || location.hash) history.replaceState(null, '', location.pathname + location.search);
   loadCache();
+  loadPlan();
   render();
   connect();
 })();

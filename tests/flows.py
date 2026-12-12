@@ -134,6 +134,45 @@ with sync_playwright() as p:
     assert text(page, '#hero') == 'MOP 210' and writes(page) == 4
     print('3 submit plan and undo PASS')
 
+    # 3b. Leaving to pay in another app reloads the page: the price and the plan are still there.
+    q = open_page(browser, SAT)  # its own phone, so the checks after this one start where 3 left off
+    q.locator('#price').fill('400'); q.locator('#merchantOk').check()
+    planned = text(q, '#useList')
+    q.reload()
+    assert q.locator('#price').input_value() == '400' and q.locator('#merchantOk').is_checked()
+    assert text(q, '#useList') == planned and text(q, '#verdict').startswith('券減 MOP 132，')
+    q.locator('#merchantOk').uncheck()
+    q.reload()
+    assert not q.locator('#merchantOk').is_checked() and '合計 130 400 270' in text(q, '#useList')
+    # Cleared or paid: gone after a reload too.
+    q.locator('#clearPrice').click()
+    q.reload()
+    assert q.locator('#price').input_value() == '' and q.locator('#verdict').is_hidden()
+    q.locator('#price').fill('400')
+    q.locator('#markPlan').click()
+    q.reload()
+    assert q.locator('#price').input_value() == ''
+    q.close()
+    # Hours later, or in a new week, an old price is not brought back.
+    q = open_page(browser, SAT)
+    q.locator('#price').fill('400')
+    q.clock.fast_forward('02:01:00')
+    q.reload()
+    assert q.locator('#price').input_value() == ''
+    q.locator('#price').fill('400')
+    q.clock.fast_forward('01:00:00')
+    q.reload()
+    assert q.locator('#price').input_value() == '400'
+    assert not q.errors, q.errors
+    q.close()
+    q = open_page(browser, datetime(2026, 10, 15, 15, 30, tzinfo=timezone.utc))  # Thursday 23:30 in Macau
+    q.locator('#price').fill('400')
+    q.clock.fast_forward('01:00:00')  # Friday: a new week
+    q.reload()
+    assert q.locator('#price').input_value() == ''
+    q.close()
+    print('3b price kept across a reload PASS')
+
     # 4. One wallet: open, back out three ways, then confirm and undo from the used list.
     row = page.locator('[data-use="媽媽|工銀"]')
     row.click()
