@@ -185,7 +185,180 @@
     };
   }
 
-  const api = { MEMBERS, WALLETS, FACES, MULTIPLE, MERCHANT, START, END, macauDate, week, weeks, estimate, payments, tally, luck, applied, wallets, plan };
+  // A shop that only sells cash vouchers in hundreds: every checkout comes to a multiple of MOP 100, and in one
+  // checkout each wallet app (MPay, 中銀…) pays once, for one family member. So a checkout uses its e-vouchers
+  // exactly (spend = face × 3) when their faces add up to a multiple of 100.
+  // Splits the family's unused e-vouchers into such checkouts: as much face as possible used exactly, then the
+  // fewest checkouts. The rest are left over, with the cheapest checkouts that would still use them.
+  const HUNDRED = 100;
+  const BUDGET = 200000; // search steps; enough to finish on a family's week, and a phone stays quick if not
+
+  function hundreds(walletList) {
+    const accounts = walletList.filter(w => w.coupons.length).map((w, index) => ({ index, wallet: w, type: w.payment }));
+    const sameType = type => accounts.filter(a => a.type === type).length;
+    const small = [];
+    for (const account of [...accounts].sort((a, b) => sameType(b.type) - sameType(a.type) || a.index - b.index)) {
+      for (const coupon of [...account.wallet.coupons].sort((x, y) => y.face - x.face)) {
+        if (coupon.face % HUNDRED) small.push({ account, face: coupon.face });
+      }
+    }
+
+    // Upper bound: the most face that some of the vouchers left (counted per face) can use with faces adding up to
+    // `target` modulo 100, as if any of them could share a checkout.
+    const memo = new Map();
+    const most = (count, target) => {
+      const key = `${count[10]},${count[20]},${count[50]},${target}`;
+      if (memo.has(key)) return memo.get(key);
+      let top = -Infinity;
+      for (let fifty = 0; fifty <= count[50]; fifty++) for (let twenty = 0; twenty <= count[20]; twenty++) {
+        const need = (((target - 50 * fifty - 20 * twenty) % HUNDRED) + HUNDRED) % HUNDRED / 10;
+        const ten = count[10] - ((count[10] - need) % 10 + 10) % 10;
+        if (ten >= 0) top = Math.max(top, 50 * fifty + 20 * twenty + 10 * ten);
+      }
+      memo.set(key, top);
+      return top;
+    };
+
+    // Checkouts are built one at a time: the first voucher not yet placed opens one (or is left over), then vouchers
+    // after it join until the faces reach a multiple of 100.
+    const count = { 10: 0, 20: 0, 50: 0 };
+    for (const v of small) count[v.face]++;
+    const taken = small.map(() => false);
+    let best = { face: -1, groups: [] };
+    let steps = 0;
+    const closed = [];
+    let open = null;
+    const take = i => { taken[i] = true; count[small[i].face]--; };
+    const give = i => { taken[i] = false; count[small[i].face]++; };
+    (function search(face) {
+      if (++steps > BUDGET) return;
+      if (!open) {
+        if (face + most(count, 0) < best.face || (face + most(count, 0) === best.face && closed.length >= best.groups.length)) return;
+        const anchor = taken.indexOf(false);
+        if (anchor < 0) {
+          best = { face, groups: closed.map(g => g.map(i => small[i])) };
+          return;
+        }
+        take(anchor);
+        open = { items: [anchor], by: new Map([[small[anchor].account.type, small[anchor].account]]), face: small[anchor].face };
+        search(face);
+        open = null;
+        search(face); // left over
+        give(anchor);
+        return;
+      }
+      const rest = open.face % HUNDRED;
+      if (!rest) {
+        const shut = open;
+        closed.push(shut.items); open = null;
+        search(face + shut.face);
+        closed.pop(); open = shut;
+        return;
+      }
+      if (face + open.face + most(count, HUNDRED - rest) < best.face) return;
+      const last = open.items[open.items.length - 1];
+      const next = [];
+      for (let j = last + 1; j < small.length; j++) {
+        const v = small[j];
+        if (taken[j]) continue;
+        const holder = open.by.get(v.account.type);
+        if (holder && holder !== v.account) continue;
+        const twin = small[j - 1];
+        if (j - 1 > last && !taken[j - 1] && twin.account === v.account && twin.face === v.face) continue;
+        next.push(j);
+      }
+      next.sort((x, y) => ((rest + small[x].face) % HUNDRED ? 1 : 0) - ((rest + small[y].face) % HUNDRED ? 1 : 0));
+      for (const j of next) {
+        const v = small[j];
+        const had = open.by.has(v.account.type);
+        take(j); open.items.push(j); open.by.set(v.account.type, v.account); open.face += v.face;
+        search(face);
+        give(j); open.items.pop(); open.face -= v.face;
+        if (!had) open.by.delete(v.account.type);
+      }
+    })(0);
+
+    // Checkouts as account → face; vouchers of a hundred or more join where their account pays already, or any checkout with room.
+    const exact = best.groups.map(items => {
+      const pay = new Map();
+      for (const v of items) pay.set(v.account, (pay.get(v.account) || 0) + v.face);
+      return pay;
+    });
+    const room = (pay, account) => [...pay.keys()].every(other => other === account || other.type !== account.type);
+    for (const account of accounts) {
+      const big = sum(account.wallet.coupons.filter(c => c.face % HUNDRED === 0), c => c.face);
+      if (!big) continue;
+      const home = exact.find(pay => pay.has(account)) || exact.find(pay => room(pay, account));
+      if (home) home.set(account, (home.get(account) || 0) + big);
+      else exact.push(new Map([[account, big]]));
+    }
+    for (let a = 0; a < exact.length; a++) for (let b = exact.length - 1; b > a; b--) {
+      if ([...exact[b].keys()].every(account => room(exact[a], account))) {
+        for (const [account, face] of exact[b]) exact[a].set(account, (exact[a].get(account) || 0) + face);
+        exact.splice(b, 1);
+      }
+    }
+
+    // What is left, per account, and the cheapest checkouts that would use it: fewest hundreds, then fewest checkouts.
+    const used = new Map();
+    for (const pay of exact) for (const [account, face] of pay) used.set(account, (used.get(account) || 0) + face);
+    const leftover = accounts.map(account => ({ account, face: account.wallet.face - (used.get(account) || 0) })).filter(l => l.face > 0);
+    const cost = list => sum(list, g => Math.ceil(g.face * MULTIPLE / HUNDRED));
+    let cheapest = null;
+    steps = 0;
+    const bins = [];
+    (function place(i) {
+      if (++steps > BUDGET) return;
+      if (cheapest && (cost(bins) > cheapest.cost || (cost(bins) === cheapest.cost && bins.length >= cheapest.bins.length))) return;
+      if (i === leftover.length) {
+        cheapest = { cost: cost(bins), bins: bins.map(b => ({ items: [...b.items], face: b.face })) };
+        return;
+      }
+      const l = leftover[i];
+      for (const bin of bins) {
+        if (bin.items.some(other => other.account.type === l.account.type)) continue;
+        bin.items.push(l); bin.face += l.face;
+        place(i + 1);
+        bin.items.pop(); bin.face -= l.face;
+      }
+      bins.push({ items: [l], face: l.face });
+      place(i + 1);
+      bins.pop();
+    })(0);
+
+    // Pay in order, letting the payment app pick its vouchers as it does (largest first), and read off what each payment uses.
+    const remaining = new Map(accounts.map(account => [account, [...account.wallet.coupons]]));
+    const checkout = (entries, extra) => {
+      const total = sum(entries, ([, face]) => face * MULTIPLE) + extra;
+      const top = entries.reduce((at, entry, i) => (entry[1] > entries[at][1] ? i : at), 0);
+      const list = entries.map(([account, face], i) => {
+        const spend = face * MULTIPLE + (i === top ? extra : 0);
+        const coupons = applied(remaining.get(account), spend);
+        remaining.set(account, remaining.get(account).filter(c => !coupons.includes(c)));
+        const off = sum(coupons, c => c.face);
+        return { member: account.wallet.member, payment: account.wallet.payment, spend, face: off, faces: coupons.map(c => c.face), off, pay: spend - off, ids: coupons.map(c => c.id), order: account.index };
+      }).sort((x, y) => x.order - y.order).map(({ order, ...payment }) => payment);
+      const face = sum(list, p => p.face);
+      return { spend: total, face, pay: total - face, payments: list };
+    };
+    const checkouts = exact.map(pay => checkout([...pay], 0));
+    const left = accounts.filter(account => remaining.get(account).length).map(account => ({ member: account.wallet.member, payment: account.wallet.payment, faces: remaining.get(account).map(c => c.face) }));
+    const later = (cheapest ? cheapest.bins : []).map(bin => checkout(bin.items.map(l => [l.account, l.face]), Math.ceil(bin.face * MULTIPLE / HUNDRED) * HUNDRED - bin.face * MULTIPLE));
+    const leftFace = sum(leftover, l => l.face);
+    const leftSpend = sum(later, c => c.spend);
+    return {
+      checkouts, // each uses its vouchers exactly
+      face: sum(checkouts, c => c.face), spend: sum(checkouts, c => c.spend), pay: sum(checkouts, c => c.pay),
+      left: {
+        coupons: left, // per wallet, the vouchers no exact checkout uses
+        face: leftFace, spend: leftSpend, pay: leftSpend - leftFace,
+        extra: leftSpend - leftFace * MULTIPLE, // paid beyond what those vouchers need
+        checkouts: later // the cheapest way to use them anyway
+      }
+    };
+  }
+
+  const api = { MEMBERS, WALLETS, FACES, MULTIPLE, MERCHANT, START, END, macauDate, week, weeks, estimate, payments, tally, luck, applied, wallets, plan, hundreds };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Core = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

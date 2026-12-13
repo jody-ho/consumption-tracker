@@ -98,6 +98,12 @@ button { cursor: pointer; }
 .tags .none { min-width: 20px; padding: 0; border-color: transparent; background: none; color: var(--muted); font-weight: 400; }
 .tags .used { opacity: .45; text-decoration: line-through; }
 .row.two .tags { margin-top: 0; justify-content: flex-end; }
+/* Checkouts in hundreds: a yellow card per checkout, each payment led by the family member's name in their colour. */
+.checkout { --tint: var(--yellow); }
+.tags .who, .row .who { display: inline-block; margin-right: 8px; padding: 0 10px; border: 2px solid var(--ink); border-radius: 999px; background: var(--tint); font-size: 16px; }
+.checkout .primary { margin: 4px 0 12px; }
+.aside { margin: 22px 2px 0; font-weight: 700; }
+.aside small { display: block; color: var(--muted); font-size: 16px; font-weight: 400; }
 .row .todo { padding: 1px 12px; border: 2px solid var(--ink); border-radius: 999px; background: var(--coral); font-weight: 700; font-size: 16px; }
 button.row:active { background: var(--bg); }
 

@@ -15,7 +15,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Huninn&display=swap">
-  <link rel="stylesheet" href="./app.css?v=8d0a2105">
+  <link rel="stylesheet" href="./app.css?v=6195d302">
 </head>
 <body>
   <main>
@@ -28,6 +28,7 @@
         <input id="price" type="text" inputmode="decimal" autocomplete="off" placeholder="價錢" aria-label="要買的價錢（MOP）">
         <button id="clearPrice" type="button" aria-label="清除價錢" hidden>×</button>
       </label>
+      <label id="roundBox" class="check" hidden><input id="roundOk" type="checkbox"><span>整百結帳（買現金券）</span></label>
       <label id="merchantBox" class="check" hidden><input id="merchantOk" type="checkbox"><span>這間店可用商戶券</span></label>
       <fieldset id="who" class="chips who" aria-label="用哪些家人的券" hidden></fieldset>
       <p id="verdict" class="verdict" role="status" hidden></p>
@@ -73,7 +74,7 @@
 
   <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-database-compat.js"></script>
-  <script src="./core.js?v=8d0a2105"></script>
-  <script src="./app.js?v=8d0a2105"></script>
+  <script src="./core.js?v=6195d302"></script>
+  <script src="./app.js?v=6195d302"></script>
 </body>
 </html>
