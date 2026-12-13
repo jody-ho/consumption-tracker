@@ -173,6 +173,41 @@ with sync_playwright() as p:
     q.close()
     print('3b price kept across a reload PASS')
 
+    # 3c. A shop selling cash vouchers in hundreds: tick the option, pay the first checkout, undo, untick to go back.
+    q = open_page(browser, SAT)
+    assert q.locator('#roundBox').is_visible() and not q.locator('#roundOk').is_checked()
+    q.locator('#roundOk').check()
+    assert q.locator('.price').is_hidden() and q.locator('#markPlan').is_hidden() and q.locator('#merchantBox').is_hidden()
+    assert text(q, '#verdict') == '分 1 次結帳，剛好用 MOP 200，還剩 MOP 10'
+    listing = text(q, '#useList')
+    assert listing.startswith('抽中 給商家 自付 合計 200 600 400 第 1 次'), listing
+    assert '結帳 200 600 400 第 1 次已付款，記為已用 剩下的券用完要再付 MOP 100 比剛好多付 MOP 70 第 2 次 抽中 給商家 自付 姐姐中銀 10 10 100 90 結帳 10 100 90' in listing, listing
+    assert q.locator('#useList [data-paid]').count() == 1 and fits(q) and not spills(q)
+    # Only some of the family: 姐姐's vouchers leave the plan.
+    q.locator('#who [data-member="姐姐"]').uncheck(force=True)
+    assert text(q, '#verdict') == '分 1 次結帳，券全部剛好用完' and '姐姐' not in text(q, '#useList')
+    q.locator('#who [data-member="姐姐"]').check(force=True)
+    # The option is still on after a trip to the payment app.
+    q.reload()
+    assert q.locator('#roundOk').is_checked() and text(q, '#verdict') == '分 1 次結帳，剛好用 MOP 200，還剩 MOP 10'
+    q.locator('#useList [data-paid]').click()
+    assert text(q, '#hero') == 'MOP 10' and '已記為已用：券 MOP 200' in text(q, '#toast')
+    stored = q.evaluate("window.__db.root.campaigns['2026R2'].weeks['2026R2-W1'].coupons")
+    assert [k for k in ('a1', 'b1', 'b2', 'd1', 'e1', 'e2') if stored[k]['used']] == ['a1', 'b1', 'b2', 'd1', 'e1']
+    assert stored['e1']['redemption']['actualSpendCents'] == 30000 and stored['b1']['redemption']['actualSpendCents'] == 18000
+    assert text(q, '#verdict') == '沒有剛好整百的結帳' and '第 1 次 抽中 給商家 自付 姐姐中銀 10 10 100 90' in text(q, '#useList')
+    q.locator('#toast button').click()
+    assert text(q, '#hero') == 'MOP 210' and text(q, '#verdict') == '分 1 次結帳，剛好用 MOP 200，還剩 MOP 10'
+    assert not any(c['used'] for k, c in q.evaluate("window.__db.root.campaigns['2026R2'].weeks['2026R2-W1'].coupons").items() if k != 'u1')
+    # Untick: back to typing a price, exactly as before.
+    q.locator('#roundOk').uncheck()
+    assert q.locator('.price').is_visible() and q.locator('#verdict').is_hidden() and '全家 210 630 420' in text(q, '#useList')
+    q.reload()
+    assert not q.locator('#roundOk').is_checked() and q.locator('.price').is_visible()
+    assert not q.errors, q.errors
+    q.close()
+    print('3c checkouts in hundreds PASS')
+
     # 4. One wallet: open, back out three ways, then confirm and undo from the used list.
     row = page.locator('[data-use="媽媽|工銀"]')
     row.click()

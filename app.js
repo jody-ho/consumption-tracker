@@ -39,6 +39,7 @@
     online: false,
     price: null, // the purchase being planned, or null
     merchantOk: false, // the shop being planned for accepts merchant coupons
+    round: false, // the shop only sells cash vouchers: plan whole checkouts in hundreds instead of a price
     skip: new Set() // family members whose coupons are hidden and left out of the plan; remembered on this phone
   };
   let db = null;
@@ -95,6 +96,7 @@
   }).join('');
   // Coupons as tags, so they never look like the amounts beside them. Each is [text, extra class].
   const tags = list => `<span class="tags">${list.map(([text, kind = '']) => `<b class="${kind}">${text}</b>`).join('')}</span>`;
+  const whoTag = member => `<b class="who" data-m="${MEMBERS.indexOf(member)}">${esc(member)}</b>`; // a family member's name in their colour
   const faceTags = (faces, merchant) => tags([...faces.map(face => [face]), ...(merchant ? [['商戶', 'other']] : [])]);
   const drawTags = list => tags(list.map(c => [({ gov: c.amount, merchant: '商戶', gift: '禮遇' })[c.type] || '—',
     `${c.type === 'gov' ? '' : c.type === 'zero' ? 'none' : 'other'}${c.used ? ' used' : ''}`]));
@@ -113,7 +115,7 @@
   // for a while, for this week only, and dropped once it is cleared or recorded as paid.
   function savePlan() {
     try {
-      if (state.price && state.week) localStorage.setItem(PLAN, JSON.stringify({ price: state.price, merchantOk: state.merchantOk, week: state.week.key, at: Date.now() }));
+      if ((state.price || state.round) && state.week) localStorage.setItem(PLAN, JSON.stringify({ price: state.price, merchantOk: state.merchantOk, round: state.round, week: state.week.key, at: Date.now() }));
       else localStorage.removeItem(PLAN);
     } catch { /* storage full or blocked */ }
   }
@@ -121,11 +123,13 @@
   function loadPlan() {
     try {
       const saved = JSON.parse(localStorage.getItem(PLAN) || 'null');
-      if (!saved || saved.week !== state.week?.key || !(Date.now() - saved.at < PLAN_HOURS * 3600000) || !(saved.price > 0)) { savePlan(); return; }
-      state.price = saved.price;
+      if (!saved || saved.week !== state.week?.key || !(Date.now() - saved.at < PLAN_HOURS * 3600000) || !(saved.price > 0 || saved.round === true)) { savePlan(); return; }
+      state.price = saved.price > 0 ? saved.price : null;
       state.merchantOk = saved.merchantOk === true;
-      $('price').value = String(saved.price);
+      state.round = saved.round === true;
+      $('price').value = state.price ? String(state.price) : '';
       $('merchantOk').checked = state.merchantOk;
+      $('roundOk').checked = state.round;
     } catch { /* ignore a broken entry */ }
   }
 
@@ -228,12 +232,14 @@
     $('caption').classList.toggle('urgent', urgent);
     $('hero').textContent = week ? mop(total) : '';
     $('hero').classList.toggle('urgent', urgent);
-    document.querySelector('.price').hidden = !week || (!total && !Core.wallets(state.coupons, { merchant: true }).length);
+    const round = Boolean(week) && state.round && total > 0;
+    document.querySelector('.price').hidden = round || !week || (!total && !Core.wallets(state.coupons, { merchant: true }).length);
     $('clearPrice').hidden = !$('price').value;
+    $('roundBox').hidden = !week || !total;
 
     const withMerchant = Core.wallets(state.coupons, { merchant: true });
     const hasMerchant = withMerchant.some(w => w.merchantId);
-    const price = total || hasMerchant ? state.price : null;
+    const price = !round && (total || hasMerchant) ? state.price : null;
     $('merchantBox').hidden = !price || !hasMerchant;
     const owners = MEMBERS.filter(member => (price && state.merchantOk ? withMerchant : list).some(w => w.member === member));
     $('who').hidden = owners.length < 2;
@@ -245,7 +251,24 @@
     const columns = head(...HISTORY);
     const subtotal = mine => cells(sum(mine, item => item.face), sum(mine, item => item.spend), sum(mine, item => item.pay));
 
-    if (result) {
+    if (round) {
+      const hundred = currentHundreds();
+      const all = [...hundred.checkouts, ...hundred.left.checkouts];
+      const left = hundred.left;
+      $('verdict').hidden = false;
+      $('verdict').innerHTML = !all.length ? '沒有可用的券' : !hundred.checkouts.length ? '沒有剛好整百的結帳'
+        : `分 ${hundred.checkouts.length} 次結帳，${left.face ? `剛好用 ${mop(hundred.face)}，還剩 ${mop(left.face)}` : '券全部剛好用完'}`;
+      $('verdict').classList.toggle('good', Boolean(hundred.checkouts.length) && !left.face);
+      const card = (checkout, index) => `<section class="person checkout"><h3><span>第 ${index + 1} 次</span>${HISTORY.map(label => `<span>${label}</span>`).join('')}</h3>`
+        + checkout.payments.map(p => `<div class="row"><span>${whoTag(p.member)}${esc(p.payment)}${faceTags(p.faces)}</span>${cells(p.face, p.spend, p.pay)}</div>`).join('')
+        + `<div class="row sub"><span>結帳</span>${cells(checkout.face, checkout.spend, checkout.pay)}</div>`
+        + (index === 0 ? `<button class="primary" type="button" data-paid>第 1 次已付款，記為已用</button>` : '') + '</section>';
+      $('useList').innerHTML = !all.length ? '' : columns
+        + (hundred.checkouts.length ? `<div class="row total"><span>合計</span>${cells(hundred.face, hundred.spend, hundred.pay)}</div>` : '')
+        + hundred.checkouts.map(card).join('')
+        + (left.face ? `<p class="aside">剩下的券用完要再付 ${mop(left.spend)}<small>比剛好多付 ${mop(left.extra)}</small></p>` : '')
+        + left.checkouts.map((checkout, index) => card(checkout, hundred.checkouts.length + index)).join('');
+    } else if (result) {
       const left = total - result.face; // of the whole family's e-vouchers
       const hint = result.exact ? '剛剛好' : result.next ? `再買 ${mop(result.next.more)}，多減 ${mop(result.next.gain)}` : '';
       $('verdict').innerHTML = !result.least ? '沒有可用的券'
@@ -273,6 +296,15 @@
     $('usedList').innerHTML = columns
       + `<div class="row total"><span>全家</span>${paid(used)}</div>`
       + byMember(used, p => `<button class="row" type="button" data-used="${esc(p.ids.join(','))}" aria-label="${esc(p.member)} ${esc(p.payment)}：給商家 ${mop(p.spend)}，自付 ${mop(p.pay)}"><span>${esc(p.payment)}${faceTags(p.faces, p.merchant)}</span>${paid([p])}</button>`, paid, HISTORY);
+  }
+
+  // Checkouts in hundreds for the ticked family members' e-vouchers. The search takes a moment, so the last answer is kept.
+  let hundredsMemo = { key: null, result: null };
+  function currentHundreds() {
+    const list = Core.wallets(state.coupons).filter(w => !state.skip.has(w.member));
+    const key = JSON.stringify(list.map(w => [w.member, w.payment, w.coupons]));
+    if (hundredsMemo.key !== key) hundredsMemo = { key, result: Core.hundreds(list) };
+    return hundredsMemo.result;
   }
 
   // The best way to pay the price typed in, using only the ticked family members' coupons.
@@ -495,6 +527,7 @@
     renderUse();
   });
   $('merchantOk').addEventListener('change', () => { state.merchantOk = $('merchantOk').checked; savePlan(); renderUse(); });
+  $('roundOk').addEventListener('change', () => { state.round = $('roundOk').checked; savePlan(); renderUse(); });
   $('who').addEventListener('change', event => {
     const member = event.target.dataset.member;
     if (event.target.checked) state.skip.delete(member); else state.skip.add(member);
@@ -516,6 +549,12 @@
     markUsed(result.payments);
   });
   $('useList').addEventListener('click', event => {
+    if (event.target.closest('[data-paid]')) {
+      const hundred = currentHundreds();
+      const first = [...hundred.checkouts, ...hundred.left.checkouts][0];
+      if (first) markUsed(first.payments.filter(p => p.ids.length));
+      return;
+    }
     const row = event.target.closest('[data-use]');
     if (row) openUseSheet(...row.dataset.use.split('|'));
   });
